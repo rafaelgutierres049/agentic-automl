@@ -3,8 +3,9 @@ POST /api/v1/predict
 Spec: seção 6.6 (modos de previsão — requisição separada)
 
 Fluxo:
-  1. Cliente chama /analyze → recebe pipeline_artifact (base64 de bundle joblib)
-  2. Cliente chama /predict com pipeline_artifact + novos dados → recebe previsões
+  1. Cliente chama /analyze → recebe pipeline_artifact_url (link para download do bundle joblib)
+  2. Cliente baixa o artefato via GET /api/v1/artifact/{token}
+  3. Cliente chama /predict com o arquivo .joblib + novos dados → recebe previsões
 
 O bundle contém: model_artifact, fitted_params, feature_columns,
                  problem_type, label_encoder_target.
@@ -39,8 +40,8 @@ async def predict(
     Recebe o artefato de pipeline gerado pelo /analyze e novos dados,
     aplica as mesmas transformações do treino e retorna previsões.
 
-    O `pipeline_artifact` é o arquivo .joblib obtido decodificando o campo
-    `pipeline_artifact` (base64) da resposta do /analyze.
+    O `pipeline_artifact` é o arquivo .joblib obtido via download em
+    `pipeline_artifact_url` (GET /api/v1/artifact/{token}) retornado pelo /analyze.
     """
     # Valida extensão dos dados de previsão
     pred_filename = prediction_data.filename or "data.csv"

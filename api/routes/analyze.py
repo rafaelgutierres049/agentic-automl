@@ -3,16 +3,17 @@ POST /api/v1/analyze
 Spec: seção 3.1 (entrada) e seção 3.2 (saída)
 
 Recebe dataset + prompt, executa o pipeline AgenticML e retorna o output do Agente 6.
-Quando status="done", inclui `pipeline_artifact` (base64) para uso no /predict.
+Quando status="done", inclui `pipeline_artifact_url` — link para baixar o artefato
+(.joblib) via GET /api/v1/artifact/{token}, para uso no /predict.
 """
 
-import base64
 import io
+import uuid
 from typing import Optional
 
 import joblib
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from core.config import settings
 from core.graph import build_graph
@@ -22,6 +23,10 @@ router = APIRouter()
 
 ALLOWED_EXTENSIONS = {"csv", "xlsx", "xls"}
 ALLOWED_PROBLEM_TYPES = {"classification", "regression", "clustering", "time_series", "anomaly_detection"}
+
+# Armazenamento em memória dos artefatos gerados, para download via /artifact/{token}.
+# Processo único/local (uso de demonstração) — sem persistência entre reinícios do servidor.
+_ARTIFACT_STORE: dict[str, bytes] = {}
 
 
 @router.post("/analyze", summary="Executar pipeline AgenticML")
@@ -115,7 +120,29 @@ async def analyze(
             }
             buf = io.BytesIO()
             joblib.dump(pipeline_bundle, buf)
-            output["pipeline_artifact"] = base64.b64encode(buf.getvalue()).decode()
+            token = uuid.uuid4().hex
+            _ARTIFACT_STORE[token] = buf.getvalue()
+            output["pipeline_artifact_url"] = f"/api/v1/artifact/{token}"
 
     status_code = 200 if output.get("status") != "error" else 422
     return JSONResponse(content=output, status_code=status_code)
+
+
+@router.get("/artifact/{token}", summary="Baixar artefato de pipeline (.joblib) gerado pelo /analyze")
+async def download_artifact(token: str) -> Response:
+    """
+    Devolve o artefato de pipeline como download direto (.joblib),
+    para uso no campo `pipeline_artifact` do /predict.
+    """
+    artifact_bytes = _ARTIFACT_STORE.get(token)
+    if artifact_bytes is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Artefato não encontrado. Ele pode ter expirado ou o servidor foi reiniciado.",
+        )
+
+    return Response(
+        content=artifact_bytes,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": "attachment; filename=pipeline_artifact.joblib"},
+    )
